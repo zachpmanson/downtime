@@ -6,6 +6,7 @@
   "monitors": [
     {
       "name": "Example Website",
+      "count_unmonitored_as_down": true,
       "type": "http",
       "url": "https://example.com",
       "interval": "30s",

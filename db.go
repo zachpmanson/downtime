@@ -186,11 +186,30 @@ func (d *DB) Daily(monitor string, now time.Time) ([]DayBucket, error) {
 	return dailyBuckets(time.Unix(0, first.Int64), now, counts), nil
 }
 
-// Append records one check result. Failures are logged and never propagate:
-// persistence must not disrupt live monitoring.
-func (d *DB) Append(monitor string, r Result) {
+// Load historical gaps once, in covering-index order. Recomputing them on
+// every status poll would scan years of timestamps for every request.
+func (d *DB) gaps(monitor string, interval time.Duration) (gapCount, error) {
+	rows, err := d.db.Query(`SELECT ts FROM checks WHERE monitor = ? ORDER BY ts`, monitor)
+	if err != nil {
+		return gapCount{}, err
+	}
+	defer rows.Close()
+	var gaps gapCount
+	for rows.Next() {
+		var ts int64
+		if err := rows.Scan(&ts); err != nil {
+			return gapCount{}, err
+		}
+		gaps.observe(time.Unix(0, ts), interval)
+	}
+	return gaps, rows.Err()
+}
+
+// Append reports whether the check was persisted. A failed insert should
+// not advance the uptime calculation past the last stored check.
+func (d *DB) Append(monitor string, r Result) bool {
 	if d == nil || d.db == nil {
-		return
+		return false
 	}
 	var errText *string
 	if r.Err != "" {
@@ -206,5 +225,7 @@ func (d *DB) Append(monitor string, r Result) {
 		monitor, r.Time.UnixNano(), up, latMs, errText,
 	); err != nil {
 		log.Printf("db append failed for %s: %v", monitor, err)
+		return false
 	}
+	return true
 }

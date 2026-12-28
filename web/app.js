@@ -161,7 +161,7 @@ function card(m) {
       </div>
       <div class="bars">${bars(m)}</div>
       <div class="meta">
-        <span>${m.uptime_pct.toFixed(2)}% uptime</span>
+        <span title="${m.count_unmonitored_as_down ? `Includes ${m.missed_checks ?? 0} estimated missed checks as down` : "Recorded checks only"}">${m.uptime_pct.toFixed(2)}% uptime</span>
         ${m.since ? `<span>${m.status} for ${durationMs(Date.now() - new Date(m.since).getTime())}</span>` : ""}
         <span>${m.last_latency_ms ? m.last_latency_ms.toFixed(0) + "ms" : "—"}</span>
         <span>${timeAgo(m.last_check)}</span>

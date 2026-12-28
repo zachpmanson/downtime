@@ -20,6 +20,7 @@ type monitorState struct {
 	cfg             MonitorConfig
 	status          string // "up", "down", "pending", "unknown", "disabled"
 	history         []Result
+	gaps            gapCount // persisted history only; in-memory windows can evict checks
 	consecutiveFail int
 	lastCheck       time.Time
 	since           time.Time // when the current status began
@@ -111,6 +112,15 @@ func NewStore(cfgs []MonitorConfig, historySize, threshold int, lastChecks map[s
 	if db != nil {
 		for _, name := range s.order {
 			ms := s.monitors[name]
+			if ms.cfg.CountUnmonitoredAsDown && !ms.cfg.Disabled {
+				gaps, err := db.gaps(name, ms.cfg.Interval.D())
+				if err != nil {
+					log.Printf("db: cannot load gaps for %s, using recorded checks only: %v", name, err)
+					ms.cfg.CountUnmonitoredAsDown = false
+				} else {
+					ms.gaps = gaps
+				}
+			}
 			if ms.cfg.Disabled || ms.status == "unknown" {
 				continue
 			}
@@ -166,7 +176,8 @@ func (s *Store) probeGap(at time.Time) time.Duration {
 func (s *Store) Record(name string, r Result) *Transition {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.monitors[name] == nil {
+	ms := s.monitors[name]
+	if ms == nil {
 		return nil
 	}
 	s.db.recordHTTPFailure(name, r)
@@ -174,7 +185,10 @@ func (s *Store) Record(name string, r Result) *Transition {
 	r.HTTP = nil
 	t := s.applyLocked(name, r)
 	if s.db != nil {
-		s.db.Append(name, r)
+		persisted := s.db.Append(name, r)
+		if persisted && ms.cfg.CountUnmonitoredAsDown {
+			ms.gaps.observe(r.Time, ms.cfg.Interval.D())
+		}
 	}
 	return t
 }
@@ -243,6 +257,26 @@ func (s *Store) applyLocked(name string, r Result) *Transition {
 	return nil
 }
 
+// gapCount estimates missed scheduled checks without inserting fake results.
+// Round to the nearest interval so small scheduling jitter costs nothing.
+// The next observation closes the gap and is itself a real check.
+type gapCount struct {
+	last   time.Time
+	missed int64
+}
+
+func (g *gapCount) observe(at time.Time, interval time.Duration) {
+	at = at.Round(0)
+	if !at.After(g.last) || interval <= 0 {
+		return
+	}
+	if !g.last.IsZero() {
+		steps := at.Sub(g.last).Round(interval) / interval
+		g.missed += max(0, int64(steps)-1)
+	}
+	g.last = at
+}
+
 // --- Snapshot types for the JSON API ---
 
 type ResultSnapshot struct {
@@ -272,6 +306,9 @@ type MonitorSnapshot struct {
 	Since         *time.Time       `json:"since,omitempty"`
 	History       []ResultSnapshot `json:"history"`
 	Daily         []DayBucket      `json:"daily"`
+
+	CountUnmonitoredAsDown bool  `json:"count_unmonitored_as_down,omitempty"`
+	MissedChecks           int64 `json:"missed_checks,omitempty"`
 }
 
 type Snapshot struct {
@@ -307,10 +344,16 @@ func (s *Store) Snapshot(now time.Time, page string) Snapshot {
 			snap.Since = &t
 		}
 
-		var up int
+		snap.CountUnmonitoredAsDown = ms.cfg.CountUnmonitoredAsDown
+		gaps := ms.gaps // work on a copy so polling cannot advance the heartbeat
+		var stats Stats
 		for _, r := range ms.history {
+			if s.db == nil && snap.CountUnmonitoredAsDown {
+				gaps.observe(r.Time, ms.cfg.Interval.D())
+			}
+			stats.Total++
 			if r.Up {
-				up++
+				stats.Up++
 			}
 			snap.History = append(snap.History, ResultSnapshot{
 				Time:      r.Time,
@@ -335,13 +378,15 @@ func (s *Store) Snapshot(now time.Time, page string) Snapshot {
 			}
 		}
 		if s.db != nil {
-			// All-time uptime from the persisted history (survives restarts).
-			if st, err := s.db.AllTime(name); err == nil && st.Total > 0 {
-				snap.UptimePct = float64(st.Up) / float64(st.Total) * 100
-			}
-		} else if n := len(ms.history); n > 0 {
-			// No persistence: fall back to the in-memory window.
-			snap.UptimePct = float64(up) / float64(n) * 100
+			// All-time uptime, or the in-memory window without persistence.
+			stats, _ = s.db.AllTime(name)
+		}
+		if snap.CountUnmonitoredAsDown {
+			gaps.observe(now, ms.cfg.Interval.D())
+			snap.MissedChecks = gaps.missed
+		}
+		if total := stats.Total + snap.MissedChecks; total > 0 {
+			snap.UptimePct = float64(stats.Up) / float64(total) * 100
 		}
 		out.Monitors = append(out.Monitors, snap)
 	}

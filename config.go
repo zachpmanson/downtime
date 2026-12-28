@@ -64,6 +64,8 @@ type MonitorConfig struct {
 	// status page and history behaviour are unaffected. Unset = notify (the
 	// default). Useful for canaries expected to be down.
 	Notify *bool `json:"notify,omitempty"`
+	// CountUnmonitoredAsDown affects uptime only, never check history or alerts.
+	CountUnmonitoredAsDown bool `json:"count_unmonitored_as_down,omitempty"`
 	// LogResponseHeaders writes redacted HTTP response diagnostics to the
 	// service log for every check, independently of notification settings.
 	LogResponseHeaders bool `json:"log_response_headers,omitempty"`
