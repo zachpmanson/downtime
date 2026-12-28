@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -149,17 +150,13 @@ func TestDBDaily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(daily) != 3 {
-		t.Fatalf("Daily len = %d, want 3 (got %+v)", len(daily), daily)
+	want := []DayBucket{
+		{Day: "2025-01-10", Total: 1, Up: 1, Pct: new(100.0)},
+		{Day: "2025-01-11", Total: 2, Up: 1, Pct: new(50.0)},
+		{Day: "2025-01-12", Total: 1, Pct: new(0.0)},
 	}
-	if daily[0].Day != "2025-01-10" || daily[0].Total != 1 || daily[0].Up != 1 || daily[0].Pct != 100 {
-		t.Errorf("day1 = %+v", daily[0])
-	}
-	if daily[1].Day != "2025-01-11" || daily[1].Total != 2 || daily[1].Up != 1 || daily[1].Pct != 50 {
-		t.Errorf("day2 = %+v", daily[1])
-	}
-	if daily[2].Day != "2025-01-12" || daily[2].Total != 1 || daily[2].Up != 0 || daily[2].Pct != 0 {
-		t.Errorf("day3 = %+v", daily[2])
+	if !reflect.DeepEqual(daily, want) {
+		t.Errorf("Daily = %+v, want %+v", daily, want)
 	}
 }
 
@@ -168,15 +165,16 @@ func TestDailyFromResultsFallback(t *testing.T) {
 		{Time: time.Date(2025, 1, 10, 23, 0, 0, 0, time.Local), Up: true},
 		{Time: time.Date(2025, 1, 11, 0, 30, 0, 0, time.Local), Up: false},
 		{Time: time.Date(2025, 1, 11, 6, 0, 0, 0, time.Local), Up: true},
+		{Time: time.Date(2025, 1, 13, 6, 0, 0, 0, time.Local), Up: false},
 	}
 	daily := dailyFromResults(hist)
-	if len(daily) != 2 {
-		t.Fatalf("len = %d, want 2", len(daily))
+	want := []DayBucket{
+		{Day: "2025-01-10", Total: 1, Up: 1, Pct: new(100.0)},
+		{Day: "2025-01-11", Total: 2, Up: 1, Pct: new(50.0)},
+		{Day: "2025-01-12"},
+		{Day: "2025-01-13", Total: 1, Pct: new(0.0)},
 	}
-	if daily[0].Day != "2025-01-10" || daily[0].Pct != 100 {
-		t.Errorf("day1 = %+v", daily[0])
-	}
-	if daily[1].Day != "2025-01-11" || daily[1].Total != 2 || daily[1].Pct != 50 {
-		t.Errorf("day2 = %+v", daily[1])
+	if !reflect.DeepEqual(daily, want) {
+		t.Errorf("dailyFromResults = %+v, want %+v", daily, want)
 	}
 }

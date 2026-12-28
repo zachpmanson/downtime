@@ -148,14 +148,22 @@ func (d *DB) Daily(monitor string, now time.Time) ([]DayBucket, error) {
 	if d == nil || d.db == nil {
 		return nil, nil
 	}
-	cutoff := dayStart(now).AddDate(0, 0, -(dailyWindowDays - 1)).UnixNano()
+	// The first check can predate the window: a gap must not disappear
+	// when the last sample before it scrolls off the left edge.
+	var first sql.NullInt64
+	if err := d.db.QueryRow(`SELECT MIN(ts) FROM checks WHERE monitor = ?`, monitor).Scan(&first); err != nil {
+		return nil, err
+	}
+	if !first.Valid {
+		return nil, nil
+	}
+	cutoff := dayStart(now.Local()).AddDate(0, 0, 1-dailyWindowDays).UnixNano()
 	rows, err := d.db.Query(
 		`SELECT date(ts / 1000000000, 'unixepoch', 'localtime') AS day,
 		        COUNT(*), COALESCE(SUM(up), 0)
 		 FROM checks
 		 WHERE monitor = ? AND ts >= ?
-		 GROUP BY day
-		 ORDER BY day ASC`,
+		 GROUP BY day`,
 		monitor, cutoff,
 	)
 	if err != nil {
@@ -163,23 +171,19 @@ func (d *DB) Daily(monitor string, now time.Time) ([]DayBucket, error) {
 	}
 	defer rows.Close()
 
-	out := make([]DayBucket, 0)
+	counts := make(map[string]Stats)
 	for rows.Next() {
 		var day string
-		var total, up int64
-		if err := rows.Scan(&day, &total, &up); err != nil {
+		var c Stats
+		if err := rows.Scan(&day, &c.Total, &c.Up); err != nil {
 			return nil, err
 		}
-		pct := 0.0
-		if total > 0 {
-			pct = float64(up) / float64(total) * 100
-		}
-		out = append(out, DayBucket{Day: day, Up: up, Total: total, Pct: pct})
+		counts[day] = c
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return dailyBuckets(time.Unix(0, first.Int64), now, counts), nil
 }
 
 // Append records one check result. Failures are logged and never propagate:

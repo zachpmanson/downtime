@@ -227,10 +227,10 @@ type ResultSnapshot struct {
 // DayBucket is one day's worth of a monitor's check history, used to render
 // each status bar as a much bigger window (a day) instead of a single probe.
 type DayBucket struct {
-	Day   string  `json:"day"` // "2006-01-02" in local time
-	Up    int64   `json:"up"`
-	Total int64   `json:"total"`
-	Pct   float64 `json:"pct"` // 0..100, computed from Total
+	Day   string   `json:"day"` // "2006-01-02" in local time
+	Up    int64    `json:"up"`
+	Total int64    `json:"total"`
+	Pct   *float64 `json:"pct"` // null for an unmonitored day, not 0% up
 }
 
 type MonitorSnapshot struct {
@@ -332,28 +332,36 @@ func dailyFromResults(hist []Result) []DayBucket {
 	if len(hist) == 0 {
 		return nil
 	}
-	var order []string
-	agg := map[string]*DayBucket{}
+	counts := make(map[string]Stats)
 	for _, r := range hist {
-		day := r.Time.Format("2006-01-02")
-		b := agg[day]
-		if b == nil {
-			b = &DayBucket{Day: day}
-			agg[day] = b
-			order = append(order, day) // hist is ascending, so order stays sorted
-		}
-		b.Total++
+		day := r.Time.Local().Format(time.DateOnly)
+		c := counts[day]
+		c.Total++
 		if r.Up {
-			b.Up++
+			c.Up++
 		}
+		counts[day] = c
 	}
-	out := make([]DayBucket, 0, len(order))
-	for _, day := range order {
-		b := agg[day]
-		if b.Total > 0 {
-			b.Pct = float64(b.Up) / float64(b.Total) * 100
+	return dailyBuckets(hist[0].Time, hist[len(hist)-1].Time, counts)
+}
+
+// Keep calendar gaps visible, but never pad days before monitoring began.
+// Walk local dates rather than 24-hour durations across daylight saving changes.
+func dailyBuckets(first, last time.Time, counts map[string]Stats) []DayBucket {
+	end := dayStart(last.Local())
+	start := dayStart(first.Local())
+	if cutoff := end.AddDate(0, 0, 1-dailyWindowDays); start.Before(cutoff) {
+		start = cutoff
+	}
+	out := make([]DayBucket, 0, dailyWindowDays)
+	for date := start; !date.After(end); date = date.AddDate(0, 0, 1) {
+		day := date.Format(time.DateOnly)
+		c := counts[day]
+		b := DayBucket{Day: day, Up: c.Up, Total: c.Total}
+		if c.Total > 0 {
+			b.Pct = new(float64(c.Up) / float64(c.Total) * 100)
 		}
-		out = append(out, *b)
+		out = append(out, b)
 	}
 	return out
 }
