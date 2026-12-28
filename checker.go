@@ -35,12 +35,23 @@ func runOne(ctx context.Context, m MonitorConfig, store *Store, n notify.Notifie
 		if m.LogResponseHeaders {
 			logHTTPResponse(m.Name, r.Time, r.HTTP)
 		}
-		if t := store.Record(m.Name, r); t != nil {
-			emit(n, t)
-		}
-		// Persist the heartbeat so a crash traces back to this moment.
+		t := store.Record(m.Name, r)
+		// Persist the heartbeat before notifying, so a quick restart cannot
+		// announce the same gap again.
 		if err := st.Set(m.Name, r.Time); err != nil {
 			log.Printf("state persist failed for %s: %v", m.Name, err)
+		}
+		if m.ShouldNotify() && ctx.Err() == nil {
+			if gap := store.probeGap(r.Time); gap > 0 {
+				go func() {
+					if err := n.Notify(notify.Event{MonitoringGap: gap, Time: r.Time}); err != nil {
+						log.Printf("monitoring gap notification failed: %v", err)
+					}
+				}()
+			}
+		}
+		if t != nil {
+			emit(n, t)
 		}
 	}
 
