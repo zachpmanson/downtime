@@ -169,6 +169,8 @@ h1 { font-size: 1.4rem; margin: 0; }
 .bar.up { background: var(--up); }
 .bar.down { background: var(--down); }
 .bar.warn { background: var(--warn); }
+.bar.unmonitored { background: var(--muted); }
+#gap-note { color: var(--muted); font-size: .85rem; }
 
 .meta {
   display: flex;

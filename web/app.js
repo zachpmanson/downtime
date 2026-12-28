@@ -37,10 +37,13 @@ function durationMs(ms) {
 function bars(m) {
   // Prefer per-day bars: each bar is a whole day (a "much bigger window").
   if (Array.isArray(m.daily) && m.daily.length) {
-    const recent = m.daily.slice(-40);
-    return recent
+    return m.daily
       .map((b) => {
-        const pct = b.pct ?? 100;
+        if (b.total === 0) {
+          const title = `${b.day} — Unmonitored (no checks)`;
+          return `<div class="bar unmonitored" role="img" aria-label="${esc(title)}" title="${esc(title)}"></div>`;
+        }
+        const pct = b.pct;
         const cls = pct <= 0 ? "down" : pct < 100 ? "warn" : "up";
         const title = `${b.day} — ${b.up}/${b.total} checks (${pct.toFixed(1)}% up)`;
         return `<div class="bar ${cls}" title="${title.replace(/"/g, "&quot;")}"></div>`;
@@ -245,7 +248,9 @@ function render(data) {
   if (!data) return;
   const mons = sortMonitors(data.monitors || [], currentSort());
 
-  document.getElementById("monitors").innerHTML = mons.map(card).join("");
+  const cards = document.getElementById("monitors");
+  cards.innerHTML = mons.map(card).join("");
+  document.getElementById("gap-note").hidden = !cards.querySelector(".bar.unmonitored");
 
   const anyDown = mons.some((m) => m.status === "down");
   const overall = document.getElementById("overall");

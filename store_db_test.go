@@ -26,7 +26,7 @@ func TestStoreSeedsAndAllTimeUptimeFromDB(t *testing.T) {
 	// Simulate a restart: fresh store with no in-memory data, same DB.
 	st := NewStore(cfg, 100, 3, map[string]time.Time{}, db, now.Add(2*time.Hour))
 
-	snap := st.Snapshot(now.Add(2 * time.Hour), "index")
+	snap := st.Snapshot(now.Add(2*time.Hour), "index")
 	if len(snap.Monitors) != 1 {
 		t.Fatalf("expected 1 monitor, got %d", len(snap.Monitors))
 	}
@@ -36,6 +36,52 @@ func TestStoreSeedsAndAllTimeUptimeFromDB(t *testing.T) {
 	}
 	if len(m.History) != 10 {
 		t.Fatalf("seeded history len = %d, want 10", len(m.History))
+	}
+}
+
+func TestDailyGapAfterRecoveryAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	open := func() *DB {
+		db, err := OpenDB(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	db := open()
+	cfg := []MonitorConfig{{Name: "web", Interval: Duration(time.Minute)}}
+	before := time.Date(2026, 12, 20, 11, 33, 0, 0, time.Local)
+	after := time.Date(2026, 12, 27, 17, 28, 0, 0, time.Local)
+	db.Append("web", Result{Time: before, Up: true})
+	st := NewStore(cfg, 1, 3, map[string]time.Time{"web": before}, db, after)
+	st.Record("web", Result{Time: after, Up: true})
+	check := func(st *Store) {
+		t.Helper()
+		m := st.Snapshot(after, "index").Monitors[0]
+		if m.Status != "up" || m.UptimePct != 100 || len(m.Daily) != 8 {
+			t.Fatalf("unexpected recovery: %+v", m)
+		}
+		for i, b := range m.Daily[1:7] {
+			want := DayBucket{Day: before.AddDate(0, 0, i+1).Format(time.DateOnly)}
+			if b != want {
+				t.Errorf("unmonitored day: got %+v, want %+v", b, want)
+			}
+		}
+	}
+	check(st)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = open()
+	defer db.Close()
+	check(NewStore(cfg, 1, 3, map[string]time.Time{"web": after}, db, after))
+
+	// The gap remains as the pre-outage check falls outside the chart.
+	now := before.AddDate(0, 0, dailyWindowDays)
+	db.Append("web", Result{Time: now, Up: true})
+	days, err := db.Daily("web", now)
+	if err != nil || len(days) != dailyWindowDays || days[0].Day != "2026-12-21" || days[0].Pct != nil {
+		t.Fatalf("window edge: %+v, %v", days, err)
 	}
 }
 
