@@ -28,10 +28,24 @@ type XMPPNotifier struct {
 }
 
 func (x *XMPPNotifier) Notify(e Event) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// On host boot the local XMPP server may not be ready yet. Retry only
+	// connection setup, never a send that might already have succeeded.
+	budget := 30 * time.Second
+	if e.MonitoringGap > 0 {
+		budget = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 
 	session, err := x.connect(ctx)
+	for err != nil && e.MonitoringGap > 0 && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("xmpp connect: %w", err)
+		case <-time.After(10 * time.Second):
+			session, err = x.connect(ctx)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("xmpp connect: %w", err)
 	}

@@ -11,4 +11,6 @@ nix run . -- -config config.json    # or: go run . -config config.json
 Open <http://localhost:8080>. JSON is at `/api/status` or `/api/status/<page>`.
 For NixOS, import `nixosModules.default` and set `services.downtime` (see [module.nix](module.nix)).
 
+With XMPP enabled, Downtime sends one message when monitoring resumes after a gap longer than five minutes or twice the fastest alerting monitor’s interval, whichever is greater. It reports time between checks, not confirmed downtime. Keep the state file across restarts.
+
 Keep the database and backups private: failed HTTP checks can store unredacted response headers.

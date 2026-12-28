@@ -37,7 +37,9 @@ type Store struct {
 	order       []string // preserves config order for display
 	historySize int
 	threshold   int
-	db          *DB // optional SQLite persistence for all-time history
+	lastProbe   time.Time     // newest heartbeat across enabled, alerting monitors
+	gapLimit    time.Duration // based on the fastest such monitor
+	db          *DB           // optional SQLite persistence for all-time history
 	// pages is the ordered page list ("index" always first) and pageMonitors
 	// maps each page name to its monitor names in config order.
 	pages        []string
@@ -65,6 +67,15 @@ func NewStore(cfgs []MonitorConfig, historySize, threshold int, lastChecks map[s
 		}
 		ms := &monitorState{cfg: c, status: status}
 		if !c.Disabled {
+			if c.ShouldNotify() {
+				limit := max(5*time.Minute, gapFactor*c.Interval.D())
+				if s.gapLimit == 0 || limit < s.gapLimit {
+					s.gapLimit = limit
+				}
+				if lc := lastChecks[c.Name]; lc.After(s.lastProbe) && !lc.After(now) {
+					s.lastProbe = lc
+				}
+			}
 			// Seed the last check from the persisted heartbeat so a coverage
 			// gap can be reconstructed across the restart.
 			if lc, ok := lastChecks[c.Name]; ok && !lc.IsZero() {
@@ -130,6 +141,23 @@ func (s *Store) HasPage(p string) bool {
 // Pages returns the ordered page list ("index" first) for the UI nav.
 func (s *Store) Pages() []string {
 	return s.pages
+}
+
+// probeGap advances one shared heartbeat on live checks only. Concurrent
+// results can arrive out of order; only the first after a gap claims it.
+func (s *Store) probeGap(at time.Time) time.Duration {
+	at = at.Round(0) // use wall time across suspend as well as process restarts
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.lastProbe
+	if !at.After(prev) {
+		return 0
+	}
+	s.lastProbe = at
+	if prev.IsZero() || at.Sub(prev) <= s.gapLimit {
+		return 0
+	}
+	return at.Sub(prev)
 }
 
 // Record stores a result, persists it to the optional SQLite history, and
